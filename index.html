@@ -5,17 +5,32 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>EcoSort AI Classifier</title>
   <style>
-    body {
+    * {
+      box-sizing: border-box;
       font-family: Arial, sans-serif;
+    }
+    body {
       text-align: center;
-      padding: 16px;
+      padding: 12px;
       margin: 0;
       background: #f4f8f6;
       color: #16302b;
     }
-    button {
-      padding: 10px 18px;
-      font-size: 15px;
+    .title {
+      font-size: 16px;
+      font-weight: bold;
+      margin-bottom: 10px;
+    }
+    .btn-row {
+      display: flex;
+      gap: 8px;
+      justify-content: center;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    button, .file-label {
+      padding: 9px 14px;
+      font-size: 14px;
       font-weight: bold;
       border: none;
       border-radius: 8px;
@@ -23,70 +38,235 @@
       color: #fff;
       cursor: pointer;
     }
-    #webcam-container {
-      margin-top: 14px;
+    button.stop-btn {
+      background: #b91c1c;
+    }
+    .file-label {
+      background: #1d4ed8;
+      display: inline-block;
+    }
+    input[type="file"] {
+      display: none;
+    }
+    #status {
+      font-size: 12px;
+      color: #475569;
+      margin: 6px 0;
+      min-height: 16px;
+    }
+    #top-badge {
+      font-size: 14px;
+      font-weight: bold;
+      color: #0f5132;
+      margin: 6px 0 8px;
+      min-height: 20px;
+    }
+    #media-container {
+      margin: 8px auto;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 140px;
+    }
+    #media-container canvas,
+    #media-container img {
+      max-width: 220px;
+      max-height: 220px;
+      border-radius: 10px;
+      display: block;
     }
     #label-container {
-      margin-top: 14px;
-      font-size: 15px;
+      margin-top: 10px;
+      font-size: 13px;
+      text-align: left;
+      max-width: 300px;
+      margin-left: auto;
+      margin-right: auto;
     }
     #label-container div {
+      background: #ffffff;
+      border: 1px solid #d1e7dd;
+      border-radius: 6px;
+      padding: 5px 8px;
       margin: 4px 0;
     }
   </style>
 </head>
 <body>
-  <div>EcoSort AI Model</div>
-  <br />
-  <button type="button" onclick="init()">Start</button>
-  <div id="webcam-container"></div>
+  <div class="title">EcoSort AI Model</div>
+
+  <div class="btn-row">
+    <button id="start-btn" type="button" onclick="startCamera()">Start Camera</button>
+    <button id="stop-btn" class="stop-btn" type="button" onclick="stopCamera()" disabled>Stop</button>
+    <label class="file-label" for="photo-input">Pick Photo</label>
+    <input id="photo-input" type="file" accept="image/*" />
+  </div>
+
+  <div id="status">Tap Start Camera or Pick Photo.</div>
+  <div id="top-badge"></div>
+  <div id="media-container"></div>
   <div id="label-container"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
   <script type="text/javascript">
     const URL = "https://teachablemachine.withgoogle.com/models/4feBPatGm/";
+    const PREDICT_INTERVAL_MS = 450;
 
-    let model, webcam, labelContainer, maxPredictions;
+    let model = null;
+    let webcam = null;
+    let maxPredictions = 0;
+    let isRunning = false;
+    let isPredicting = false;
+    let lastPredictTime = 0;
+    let lastSentLabel = "";
 
-    async function init() {
-      const modelURL = URL + "model.json";
-      const metadataURL = URL + "metadata.json";
+    const statusEl = document.getElementById("status");
+    const topBadgeEl = document.getElementById("top-badge");
+    const mediaContainer = document.getElementById("media-container");
+    const labelContainer = document.getElementById("label-container");
+    const startBtn = document.getElementById("start-btn");
+    const stopBtn = document.getElementById("stop-btn");
+    const photoInput = document.getElementById("photo-input");
 
-      model = await tmImage.load(modelURL, metadataURL);
-      maxPredictions = model.getTotalClasses();
+    function sendToAppInventor(label) {
+      if (!label) return;
+      if (window.AppInventor && typeof window.AppInventor.setWebViewString === "function") {
+        window.AppInventor.setWebViewString(label);
+      }
+    }
 
-      const flip = false;
-      webcam = new tmImage.Webcam(220, 220, flip);
-      await webcam.setup({ facingMode: "environment" });
-      await webcam.play();
-      window.requestAnimationFrame(loop);
-
-      const webcamContainer = document.getElementById("webcam-container");
-      webcamContainer.innerHTML = "";
-      webcamContainer.appendChild(webcam.canvas);
-
-      labelContainer = document.getElementById("label-container");
+    function prepareLabelRows() {
       labelContainer.innerHTML = "";
       for (let i = 0; i < maxPredictions; i++) {
         labelContainer.appendChild(document.createElement("div"));
       }
     }
 
-    async function loop() {
-      webcam.update();
-      await predict();
-      window.requestAnimationFrame(loop);
+    async function ensureModelLoaded() {
+      if (model) return;
+      statusEl.textContent = "Loading AI model...";
+      const modelURL = URL + "model.json";
+      const metadataURL = URL + "metadata.json";
+      model = await tmImage.load(modelURL, metadataURL);
+      maxPredictions = model.getTotalClasses();
+      prepareLabelRows();
+      statusEl.textContent = "Model loaded.";
     }
 
-    async function predict() {
-      const prediction = await model.predict(webcam.canvas);
+    function showPredictions(prediction) {
+      let best = prediction[0];
       for (let i = 0; i < maxPredictions; i++) {
-        const classPrediction =
-          prediction[i].className + ": " + (prediction[i].probability * 100).toFixed(1) + "%";
-        labelContainer.childNodes[i].innerHTML = classPrediction;
+        const p = prediction[i];
+        if (p.probability > best.probability) {
+          best = p;
+        }
+        const pct = (p.probability * 100).toFixed(1);
+        labelContainer.childNodes[i].innerHTML = `${p.className}: ${pct}%`;
+      }
+
+      const bestPct = (best.probability * 100).toFixed(1);
+      topBadgeEl.textContent = `Detected: ${best.className} (${bestPct}%)`;
+
+      if (best.className !== lastSentLabel) {
+        lastSentLabel = best.className;
+        sendToAppInventor(best.className);
       }
     }
+
+    async function stopCamera() {
+      isRunning = false;
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+
+      if (webcam) {
+        try {
+          await webcam.stop();
+        } catch (e) {}
+        webcam = null;
+      }
+      statusEl.textContent = "Camera stopped.";
+    }
+
+    async function startCamera() {
+      try {
+        await stopCamera();
+        startBtn.disabled = true;
+        await ensureModelLoaded();
+
+        statusEl.textContent = "Starting camera...";
+        const flip = false;
+        webcam = new tmImage.Webcam(220, 220, flip);
+        await webcam.setup({ facingMode: "environment" });
+        await webcam.play();
+
+        mediaContainer.innerHTML = "";
+        mediaContainer.appendChild(webcam.canvas);
+
+        isRunning = true;
+        stopBtn.disabled = false;
+        statusEl.textContent = "Scanning...";
+        window.requestAnimationFrame(loop);
+      } catch (err) {
+        console.error(err);
+        startBtn.disabled = false;
+        stopBtn.disabled = true;
+        statusEl.textContent = "Camera error: " + err.message;
+      }
+    }
+
+    async function loop(timestamp) {
+      if (!isRunning || !webcam || !model) return;
+
+      webcam.update();
+
+      if (!isPredicting && timestamp - lastPredictTime >= PREDICT_INTERVAL_MS) {
+        isPredicting = true;
+        lastPredictTime = timestamp;
+        try {
+          const prediction = await model.predict(webcam.canvas);
+          showPredictions(prediction);
+        } catch (err) {
+          console.error(err);
+        } finally {
+          isPredicting = false;
+        }
+      }
+
+      if (isRunning) {
+        window.requestAnimationFrame(loop);
+      }
+    }
+
+    photoInput.addEventListener("change", async (event) => {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+
+      try {
+        await stopCamera();
+        await ensureModelLoaded();
+        statusEl.textContent = "Analyzing photo...";
+
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const img = new Image();
+          img.onload = async () => {
+            mediaContainer.innerHTML = "";
+            mediaContainer.appendChild(img);
+            const prediction = await model.predict(img);
+            showPredictions(prediction);
+            statusEl.textContent = "Photo analyzed. Ready to Log Result.";
+          };
+          img.src = e.target.result;
+        };
+        reader.readAsDataURL(file);
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = "Photo error: " + err.message;
+      } finally {
+        photoInput.value = "";
+      }
+    });
   </script>
 </body>
 </html>
