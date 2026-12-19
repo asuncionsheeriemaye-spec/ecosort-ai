@@ -10,8 +10,8 @@
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     body { margin: 0; padding: 12px; display: flex; flex-direction: column; align-items: center; background: #f8fafc; color: #0f172a; }
     #viewport-container { position: relative; width: 100%; max-width: 340px; height: 220px; background: #000; border-radius: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
-    #webcam-container canvas, #uploaded-image { width: 100%; height: 100%; object-fit: cover; }
-    #uploaded-image { display: none; }
+    #webcam-container, #webcam-container video { width: 100%; height: 100%; object-fit: cover; }
+    #uploaded-image { width: 100%; height: 100%; object-fit: cover; display: none; }
     .controls { display: flex; gap: 8px; width: 100%; max-width: 340px; margin-top: 10px; }
     button, label.file-btn { flex: 1; padding: 9px 10px; font-size: 13px; font-weight: 500; text-align: center; border: 1px solid #cbd5e1; background: #ffffff; color: #334155; border-radius: 6px; cursor: pointer; }
     button:active, label.file-btn:active { background: #f1f5f9; }
@@ -29,8 +29,8 @@
   </div>
 
   <div class="controls">
-    <button type="button" onclick="initWebcam()">Start Camera</button>
-    <button type="button" onclick="stopWebcam()">Stop</button>
+    <button type="button" id="btn-start" onclick="initWebcam()">Start Camera</button>
+    <button type="button" id="btn-stop" onclick="stopWebcam()">Stop</button>
     <label class="file-btn">
       Pick Photo
       <input type="file" id="file-picker" accept="image/*" onchange="handleFileSelect(event)">
@@ -41,7 +41,8 @@
 
   <script type="text/javascript">
     const URL = "https://teachablemachine.withgoogle.com/models/4feBPatGm/";
-    let model, webcam, maxPredictions;
+    let model, maxPredictions;
+    let videoElement = null;
     let isWebcamRunning = false;
     let lastPredictionTime = 0;
     const THROTTLE_MS = 450;
@@ -56,27 +57,70 @@
     }
 
     async function initWebcam() {
-      await loadModel();
-      if (isWebcamRunning) return;
+      const predictionContainer = document.getElementById("prediction-container");
+      try {
+        predictionContainer.textContent = "Starting back camera...";
+        await loadModel();
+        if (isWebcamRunning) return;
 
-      document.getElementById("uploaded-image").style.display = "none";
-      const webcamContainer = document.getElementById("webcam-container");
-      webcamContainer.style.display = "block";
+        document.getElementById("uploaded-image").style.display = "none";
+        const webcamContainer = document.getElementById("webcam-container");
+        webcamContainer.style.display = "block";
 
-      const flip = true;
-      webcam = new tmImage.Webcam(320, 240, flip);
-      await webcam.setup();
-      await webcam.play();
-      isWebcamRunning = true;
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          predictionContainer.textContent = "Camera API not supported in this browser/WebView.";
+          return;
+        }
 
-      webcamContainer.innerHTML = "";
-      webcamContainer.appendChild(webcam.canvas);
-      window.requestAnimationFrame(loop);
+        const constraintsList = [
+          { video: { facingMode: { exact: "environment" }, width: { ideal: 320 }, height: { ideal: 240 } }, audio: false },
+          { video: { facingMode: "environment", width: { ideal: 320 }, height: { ideal: 240 } }, audio: false },
+          { video: true, audio: false }
+        ];
+
+        let stream = null;
+        for (const constraints of constraintsList) {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia(constraints);
+            break;
+          } catch (e) {
+            // Try next fallback constraint
+          }
+        }
+
+        if (!stream) {
+          predictionContainer.textContent = "Back camera unavailable. Check browser/WebView permissions.";
+          return;
+        }
+
+        videoElement = document.createElement("video");
+        videoElement.srcObject = stream;
+        videoElement.setAttribute("playsinline", "true");
+        videoElement.setAttribute("autoplay", "true");
+        videoElement.muted = true;
+        videoElement.style.transform = "none";
+        videoElement.style.width = "100%";
+        videoElement.style.height = "100%";
+        videoElement.style.objectFit = "cover";
+
+        webcamContainer.innerHTML = "";
+        webcamContainer.appendChild(videoElement);
+
+        await new Promise((resolve) => {
+          videoElement.onloadedmetadata = () => resolve();
+        });
+        await videoElement.play();
+
+        isWebcamRunning = true;
+        lastPredictionTime = 0;
+        window.requestAnimationFrame(loop);
+      } catch (err) {
+        predictionContainer.textContent = "Camera error: " + (err && err.message ? err.message : "Unable to start.");
+      }
     }
 
     async function loop(timestamp) {
-      if (!isWebcamRunning) return;
-      webcam.update();
+      if (!isWebcamRunning || !videoElement) return;
       if (timestamp - lastPredictionTime >= THROTTLE_MS) {
         await predictWebcam();
         lastPredictionTime = timestamp;
@@ -85,41 +129,64 @@
     }
 
     async function stopWebcam() {
-      if (webcam && isWebcamRunning) {
-        await webcam.stop();
-        isWebcamRunning = false;
-        document.getElementById("webcam-container").innerHTML = "";
+      isWebcamRunning = false;
+      if (videoElement && videoElement.srcObject) {
+        videoElement.srcObject.getTracks().forEach((track) => track.stop());
+        videoElement.srcObject = null;
       }
+      videoElement = null;
+      document.getElementById("webcam-container").innerHTML = "";
+      document.getElementById("prediction-container").textContent = "Camera stopped.";
     }
 
     async function predictWebcam() {
-      const prediction = await model.predict(webcam.canvas);
+      if (!videoElement || videoElement.readyState < 2) return;
+      const prediction = await model.predict(videoElement);
       processPredictions(prediction);
     }
 
     async function handleFileSelect(event) {
-      await loadModel();
-      await stopWebcam();
-
       const input = event.target;
       const file = input.files && input.files[0];
       if (!file) return;
 
-      const imgElement = document.getElementById("uploaded-image");
-      const reader = new FileReader();
+      const predictionContainer = document.getElementById("prediction-container");
+      try {
+        predictionContainer.textContent = "Analyzing photo...";
+        await loadModel();
+        await stopWebcam();
+        predictionContainer.textContent = "Analyzing photo...";
 
-      reader.onload = function(e) {
-        imgElement.onload = async function() {
-          const prediction = await model.predict(imgElement);
-          processPredictions(prediction);
+        const imgElement = document.getElementById("uploaded-image");
+        const reader = new FileReader();
+
+        reader.onload = function(e) {
+          imgElement.onload = async function() {
+            try {
+              const prediction = await model.predict(imgElement);
+              processPredictions(prediction);
+            } catch (err) {
+              predictionContainer.textContent = "Failed to analyze photo. Try again.";
+            } finally {
+              input.value = "";
+            }
+          };
+
+          imgElement.src = e.target.result;
+          imgElement.style.display = "block";
+          document.getElementById("webcam-container").style.display = "none";
+        };
+
+        reader.onerror = function() {
+          predictionContainer.textContent = "Could not read image file.";
           input.value = "";
         };
-        imgElement.src = e.target.result;
-        imgElement.style.display = "block";
-        document.getElementById("webcam-container").style.display = "none";
-      };
 
-      reader.readAsDataURL(file);
+        reader.readAsDataURL(file);
+      } catch (err) {
+        predictionContainer.textContent = "Failed to load model for photo.";
+        input.value = "";
+      }
     }
 
     function processPredictions(predictions) {
