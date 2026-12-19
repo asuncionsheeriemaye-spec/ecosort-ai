@@ -14,9 +14,8 @@
     #webcam-container, #webcam-container video { width: 100%; height: 100%; object-fit: cover; }
     #uploaded-image { width: 100%; height: 100%; object-fit: cover; display: none; }
     .controls { display: flex; gap: 6px; width: 100%; max-width: 320px; margin-top: 10px; }
-    button, label.file-btn { flex: 1; padding: 8px 10px; font-size: 12px; font-weight: 500; text-align: center; border: 1px solid #cbd5e1; background: #ffffff; color: #334155; border-radius: 6px; cursor: pointer; }
-    button:active, label.file-btn:active { background: #f1f5f9; }
-    input[type="file"] { display: none; }
+    button { flex: 1; padding: 8px 10px; font-size: 12px; font-weight: 500; text-align: center; border: 1px solid #cbd5e1; background: #ffffff; color: #334155; border-radius: 6px; cursor: pointer; }
+    button:active { background: #f1f5f9; }
     #prediction-container { margin-top: 10px; width: 100%; max-width: 320px; font-size: 13px; font-weight: 500; background: #ffffff; padding: 10px; border-radius: 6px; border: 1px solid #e2e8f0; }
     .pred-row { display: flex; justify-content: space-between; margin-bottom: 4px; }
     .pred-row:last-child { margin-bottom: 0; }
@@ -31,12 +30,10 @@
   </div>
 
   <div class="controls">
-    <button type="button" onclick="initWebcam()">Start Camera</button>
-    <button type="button" onclick="stopWebcam()">Stop</button>
-    <label class="file-btn">
-      Pick Photo
-      <input type="file" id="file-picker" accept="image/jpeg,image/png,image/*" onchange="handleFileSelect(event)">
-    </label>
+    <button type="button" id="btn-start" onclick="initWebcam()">Start Camera</button>
+    <button type="button" id="btn-stop" onclick="stopWebcam()">Stop</button>
+    <button type="button" id="btn-pick" onclick="triggerFilePicker()">Pick Photo</button>
+    <input type="file" id="file-picker" accept="image/jpeg,image/png,image/*" onchange="handleFileSelect(event)" style="display:none;">
   </div>
 
   <div id="prediction-container">Ready to scan.</div>
@@ -58,6 +55,15 @@
       }
     }
 
+    function triggerFilePicker() {
+      const picker = document.getElementById("file-picker");
+      const predictionContainer = document.getElementById("prediction-container");
+      if (!picker) return;
+      predictionContainer.textContent = "Opening gallery...";
+      picker.value = "";
+      picker.click();
+    }
+
     async function initWebcam() {
       const predictionContainer = document.getElementById("prediction-container");
       try {
@@ -68,6 +74,11 @@
         document.getElementById("uploaded-image").style.display = "none";
         const webcamContainer = document.getElementById("webcam-container");
         webcamContainer.style.display = "block";
+
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          predictionContainer.textContent = "Camera API not supported in this browser/WebView.";
+          return;
+        }
 
         const constraintsList = [
           { video: { facingMode: { exact: "environment" }, width: { ideal: 320 }, height: { ideal: 240 } }, audio: false },
@@ -80,7 +91,7 @@
             stream = await navigator.mediaDevices.getUserMedia(constraints);
             break;
           } catch (e) {
-            // Try next fallback constraint
+            // Try fallback constraint
           }
         }
 
@@ -116,44 +127,4 @@
     }
 
     async function loop(timestamp) {
-      if (!isWebcamRunning || !videoElement) return;
-      if (timestamp - lastPredictionTime >= THROTTLE_MS) {
-        await predictWebcam();
-        lastPredictionTime = timestamp;
-      }
-      window.requestAnimationFrame(loop);
-    }
-
-    async function stopWebcam() {
-      isWebcamRunning = false;
-      if (videoElement && videoElement.srcObject) {
-        videoElement.srcObject.getTracks().forEach((track) => track.stop());
-        videoElement.srcObject = null;
-      }
-      videoElement = null;
-      document.getElementById("webcam-container").innerHTML = "";
-      document.getElementById("prediction-container").textContent = "Camera stopped.";
-    }
-
-    async function predictWebcam() {
-      if (!videoElement || videoElement.readyState < 2) return;
-      const prediction = await model.predict(videoElement);
-      processPredictions(prediction);
-    }
-
-    async function handleFileSelect(event) {
-      const input = event.target;
-      const file = input.files && input.files[0];
-      if (!file) return;
-
-      const predictionContainer = document.getElementById("prediction-container");
-      try {
-        predictionContainer.textContent = "Analyzing photo...";
-        await loadModel();
-        await stopWebcam();
-        predictionContainer.textContent = "Analyzing photo...";
-
-        const imgElement = document.getElementById("uploaded-image");
-        const reader = new FileReader();
-
-        reader.onload = function(
+      if (!isWebcamRunning || !videoElement
