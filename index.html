@@ -1,3 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>EcoSort AI Classifier</title>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; padding: 12px; display: flex; flex-direction: column; align-items: center; background: #f8fafc; color: #0f172a; }
+    h2 { margin: 4px 0 12px 0; font-size: 16px; font-weight: 600; }
+    #viewport-container { position: relative; width: 100%; max-width: 320px; height: 240px; background: #000; border-radius: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+    #webcam-container video, #uploaded-image { width: 100%; height: 100%; object-fit: cover; }
+    #uploaded-image { display: none; }
+    .controls { display: flex; gap: 6px; width: 100%; max-width: 320px; margin-top: 10px; }
+    button, label.file-btn { flex: 1; padding: 8px 10px; font-size: 12px; font-weight: 500; text-align: center; border: 1px solid #cbd5e1; background: #ffffff; color: #334155; border-radius: 6px; cursor: pointer; }
+    button:active, label.file-btn:active { background: #f1f5f9; }
+    input[type="file"] { display: none; }
+    #prediction-container { margin-top: 10px; width: 100%; max-width: 320px; font-size: 13px; font-weight: 500; background: #ffffff; padding: 10px; border-radius: 6px; border: 1px solid #e2e8f0; }
+    .pred-row { display: flex; justify-content: space-between; margin-bottom: 4px; }
+    .pred-row:last-child { margin-bottom: 0; }
+    .highlight { font-weight: 700; color: #0f172a; }
+  </style>
+</head>
+<body>
+  <h2>EcoSort AI Classifier</h2>
+  <div id="viewport-container">
+    <div id="webcam-container"></div>
+    <img id="uploaded-image" alt="Upload Preview" />
+  </div>
+
+  <div class="controls">
+    <button type="button" onclick="initWebcam()">Start Camera</button>
+    <button type="button" onclick="stopWebcam()">Stop</button>
+    <label class="file-btn">
+      Pick Photo
+      <input type="file" id="file-picker" accept="image/jpeg,image/png,image/*" onchange="handleFileSelect(event)">
+    </label>
+  </div>
+
+  <div id="prediction-container">Ready to scan.</div>
+
+  <script type="text/javascript">
+    const URL = "https://teachablemachine.withgoogle.com/models/4feBPatGm/";
+    let model, webcam, maxPredictions;
+    let isWebcamRunning = false;
+    let lastPredictionTime = 0;
+    const THROTTLE_MS = 450;
+
+    async function loadModel() {
+      if (!model) {
+        const modelURL = URL + "model.json";
+        const metadataURL = URL + "metadata.json";
+        model = await tmImage.load(modelURL, metadataURL);
+        maxPredictions = model.getTotalClasses();
+      }
+    }
+
+    async function initWebcam() {
+      await loadModel();
+      if (isWebcamRunning) return;
+
+      document.getElementById("uploaded-image").style.display = "none";
+      const webcamContainer = document.getElementById("webcam-container");
+      webcamContainer.style.display = "block";
+
+      const flip = true;
+      webcam = new tmImage.Webcam(320, 240, flip);
+      await webcam.setup();
+      await webcam.play();
+      isWebcamRunning = true;
+
+      webcamContainer.innerHTML = "";
+      webcamContainer.appendChild(webcam.canvas);
+      window.requestAnimationFrame(loop);
+    }
+
+    async function loop(timestamp) {
+      if (!isWebcamRunning) return;
+      webcam.update();
+      if (timestamp - lastPredictionTime >= THROTTLE_MS) {
+        await predictWebcam();
+        lastPredictionTime = timestamp;
+      }
+      window.requestAnimationFrame(loop);
+    }
+
+    async function stopWebcam() {
+      if (webcam && isWebcamRunning) {
+        await webcam.stop();
+        isWebcamRunning = false;
+        document.getElementById("webcam-container").innerHTML = "";
+      }
+    }
+
+    async function predictWebcam() {
+      const prediction = await model.predict(webcam.canvas);
+      processPredictions(prediction);
+    }
+
     async function handleFileSelect(event) {
       await loadModel();
       await stopWebcam();
@@ -36,3 +137,31 @@
 
       reader.readAsDataURL(file);
     }
+
+    function processPredictions(predictions) {
+      let topClass = "";
+      let highestProb = 0;
+      let displayHtml = "";
+
+      for (let i = 0; i < maxPredictions; i++) {
+        const className = predictions[i].className;
+        const probability = predictions[i].probability.toFixed(2);
+
+        if (predictions[i].probability > highestProb) {
+          highestProb = predictions[i].probability;
+          topClass = className;
+        }
+
+        displayHtml += `<div class="pred-row"><span>${className}</span><span>${(probability * 100).toFixed(0)}%</span></div>`;
+      }
+
+      displayHtml = `<div class="pred-row highlight"><span>Detected: ${topClass}</span><span>${(highestProb * 100).toFixed(0)}%</span></div><hr style="border:0;border-top:1px solid #e2e8f0;margin:6px 0;">` + displayHtml;
+      document.getElementById("prediction-container").innerHTML = displayHtml;
+
+      if (window.AppInventor && window.AppInventor.setWebViewString) {
+        window.AppInventor.setWebViewString(topClass);
+      }
+    }
+  </script>
+</body>
+</html>
