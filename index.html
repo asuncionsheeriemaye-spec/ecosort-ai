@@ -28,18 +28,18 @@
     <img id="uploaded-image" alt="Upload Preview" />
   </div>
 
-  <div class="controls">
+<div class="controls">
     <button type="button" id="btn-start" onclick="initWebcam()">Start Camera</button>
     <button type="button" id="btn-stop" onclick="stopWebcam()">Stop</button>
-    <label class="file-btn">
-      Pick Photo
-      <input type="file" id="file-picker" accept="image/*" onchange="handleFileSelect(event)">
+    <label class="file-btn" style="display: none;">
+        Pick Photo
+        <input type="file" id="file-picker" accept="image/*" onchange="handleFilesSelect(event)">
     </label>
-  </div>
+</div>
 
-  <div id="prediction-container">Ready to scan.</div>
+<div id="prediction-container">Ready to scan.</div>
 
-  <script type="text/javascript">
+<script type="text/javascript">
     const URL = "https://teachablemachine.withgoogle.com/models/4feBPatGm/";
     let model, maxPredictions;
     let videoElement = null;
